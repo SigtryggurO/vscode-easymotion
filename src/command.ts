@@ -214,7 +214,6 @@ function findCandidatePositions(editor: vscode.TextEditor, context: ActiveComman
             }
         }
 
-        const singleCharacterSet = config.SingleCharacterSet;
         const doubleCharacterSet = config.DoubleCharacterSet;
 
         const selection = editor.selection;
@@ -238,19 +237,27 @@ function findCandidatePositions(editor: vscode.TextEditor, context: ActiveComman
 
         let singleCharIndex = 0;
         let doubleCharIndex = -1;
-
+        let lastCharacterSet = config.SingleCharacterSet;
+        let singleCharacterSetExhausted = false;
+        
         for(let i = 0; (i < positions.length) && (doubleCharIndex < doubleCharacterSet.length); ++i) 
         {
+            if (doubleCharIndex === 0 && !singleCharacterSetExhausted)
+            {
+                lastCharacterSet = config.AllCharacterSet;
+                singleCharacterSetExhausted = true;
+            }
+
             let combo = '';
             if (doubleCharIndex >= 0)
             {
                 combo += doubleCharacterSet.charAt(doubleCharIndex);
             }
 
-            combo += singleCharacterSet.charAt(singleCharIndex);
+            combo += lastCharacterSet.charAt(singleCharIndex);
 
             ++singleCharIndex;
-            if (singleCharIndex >= singleCharacterSet.length)
+            if (singleCharIndex >= lastCharacterSet.length)
             {
                 singleCharIndex = 0;
                 ++doubleCharIndex;
@@ -388,6 +395,7 @@ export class Configuration
         const dedupe = (s: string) => [...new Set(s)].join('');
         this.SingleCharacterSet = dedupe(singleCharacterSet.toLowerCase());
         this.DoubleCharacterSet = dedupe(doubleCharacterSet.toLowerCase());
+        this.AllCharacterSet = dedupe((this.SingleCharacterSet + this.DoubleCharacterSet).toLowerCase());
     }
 
     UnfocusedDecoration: vscode.TextEditorDecorationType;
@@ -396,6 +404,7 @@ export class Configuration
     Styles: StylesConfiguration;
     SingleCharacterSet: string;
     DoubleCharacterSet: string;
+    AllCharacterSet: string;
 }
 
 export class ActiveCommandContext
