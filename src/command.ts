@@ -214,58 +214,95 @@ function findCandidatePositions(editor: vscode.TextEditor, context: ActiveComman
             }
         }
 
-        const doubleCharacterSet = config.DoubleCharacterSet;
+        const cursorLine = editor.selection.start.line;
+        const cursorChar = editor.selection.start.character;
 
-        const selection = editor.selection;
-        const sorted = positions.sort((a, b)=>
+        const posBeforeCursor: Position[] = [];
+        const posAfterCursor: Position[] = [];
+        for (const pos of positions)
         {
-            if (a.line === b.line)
+            if (pos.line < cursorLine || (pos.line === cursorLine && pos.offset < cursorChar))
             {
-                const aDist = Math.abs(a.offset - selection.start.character);
-                const bDist = Math.abs(b.offset - selection.start.character);
-                if (aDist < bDist) return -1;
-                if (bDist < aDist) return 1;
-                return 0;
+                posBeforeCursor.push(pos);
             }
+            else
+            {
+                posAfterCursor.push(pos);
+            }
+        }
+        posBeforeCursor.reverse();
 
-            const aDist = Math.abs(a.line - selection.start.line);
-            const bDist = Math.abs(b.line - selection.start.line);
-            if (aDist < bDist) return -1;
-            if (bDist < aDist) return 1;
-            return 0;
-        });
-
-        let singleCharIndex = 0;
-        let doubleCharIndex = -1;
-        let lastCharacterSet = config.SingleCharacterSet;
-        let singleCharacterSetExhausted = false;
+        let beforeIndex = 0, afterIndex = 0;
+        let singleCharIndex = 0, doubleCharIndex = 0;
         
-        for(let i = 0; (i < positions.length) && (doubleCharIndex < doubleCharacterSet.length); ++i) 
+        const singleCharPositions: Position[] = [];
+        const doubleCharPositions: Position[] = [];
+        const groupSize = config.AllCharacterSet.length;
+
+        while (beforeIndex < posBeforeCursor.length || afterIndex < posAfterCursor.length)
         {
-            if (doubleCharIndex === 0 && !singleCharacterSetExhausted)
+            let pickBefore = false;
+            if (beforeIndex < posBeforeCursor.length && afterIndex < posAfterCursor.length)
             {
-                lastCharacterSet = config.AllCharacterSet;
-                singleCharacterSetExhausted = true;
+                const beforeLineDist = cursorLine - posBeforeCursor[beforeIndex].line;
+                const afterLineDist = posAfterCursor[afterIndex].line - cursorLine;
+                if (beforeLineDist !== afterLineDist)
+                {
+                    pickBefore = beforeLineDist <= afterLineDist;
+                }
+                else if (beforeLineDist === 0)
+                {
+                    pickBefore = (cursorChar - posBeforeCursor[beforeIndex].offset)
+                              <= (posAfterCursor[afterIndex].offset - cursorChar);
+                }
+                else
+                {
+                    pickBefore = true;
+                }
+            }
+            else
+            {
+                pickBefore = beforeIndex < posBeforeCursor.length;
             }
 
-            let combo = '';
-            if (doubleCharIndex >= 0)
+            if (singleCharPositions.length < config.SingleCharacterSet.length)
             {
-                combo += doubleCharacterSet.charAt(doubleCharIndex);
+                if (pickBefore)
+                {
+                    singleCharPositions.push(posBeforeCursor[beforeIndex++]);
+                }
+                else
+                {
+                    singleCharPositions.push(posAfterCursor[afterIndex++]);
+                }
+                singleCharPositions[singleCharIndex].combo = config.SingleCharacterSet[singleCharIndex];
+                ++singleCharIndex;
             }
-
-            combo += lastCharacterSet.charAt(singleCharIndex);
-
-            ++singleCharIndex;
-            if (singleCharIndex >= lastCharacterSet.length)
+            else if (doubleCharIndex < config.DoubleCharacterSet.length)
             {
-                singleCharIndex = 0;
+                for (let suffixIndex = 0; suffixIndex < groupSize; ++suffixIndex)
+                {
+                    let pos: Position;
+                    if (pickBefore)
+                    {
+                        if (beforeIndex >= posBeforeCursor.length) break;
+                        pos = posBeforeCursor[beforeIndex++];
+                    }
+                    else
+                    {
+                        if (afterIndex >= posAfterCursor.length) break;
+                        pos = posAfterCursor[afterIndex++];
+                    }
+                    pos.combo = config.DoubleCharacterSet[doubleCharIndex] + config.AllCharacterSet[suffixIndex];
+                    doubleCharPositions.push(pos);
+                }
+
                 ++doubleCharIndex;
             }
-            positions[i].combo = combo;
+            else break;
         }
 
-        return positions;
+        return [...singleCharPositions, ...doubleCharPositions];
     }
     finally
     {
