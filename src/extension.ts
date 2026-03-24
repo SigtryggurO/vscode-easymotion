@@ -2,7 +2,7 @@
 // Import the module and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
 
-import processCommand, { ActiveCommandContext, Configuration, DEFAULT_STYLES, SearchMode, StylesConfiguration } from './command';
+import { ActiveCommandContext, Configuration, DEFAULT_STYLES, SearchMode, StylesConfiguration } from './command';
 
 // this method is called when your extension is activated
 // your extension is activated the very first time the command is executed
@@ -19,8 +19,6 @@ export function activate(context: vscode.ExtensionContext)
         opacity: '0'
     });
 
-    let activePromise : Promise<void> | null = null;
-
     const vsConfigOptions = vscode.workspace.getConfiguration('vscode-easymotion');
     const config = new Configuration
     (
@@ -32,46 +30,36 @@ export function activate(context: vscode.ExtensionContext)
     
     let commandContext : ActiveCommandContext | null = null;
 
-    const startJump = async (editor: vscode.TextEditor, context: ActiveCommandContext)=>
+    const cleanupJump = ()=>
     {
-        if (activePromise) return;
-
-        vscode.commands.executeCommand('setContext', 'vscodeEasyMotionJumping', true);
-        activePromise = processCommand(editor, config, context);
-        await activePromise;
-        activePromise = null;
         commandContext = null;
         vscode.commands.executeCommand('setContext', 'vscodeEasyMotionJumping', false);
     };
 
-    const switchSearchMode = (decrement: boolean)=>
+    const startJump = (editor: vscode.TextEditor, searchMode: SearchMode)=>
     {
-        if (commandContext)
-        {
-            commandContext.switchMode(decrement);
-        }
+        if (commandContext) return;
+
+        vscode.commands.executeCommand('setContext', 'vscodeEasyMotionJumping', true);
+        commandContext = new ActiveCommandContext(editor, config, searchMode, cleanupJump);
+        commandContext.start();
     };
 
     const exitJump = ()=>
     {
-        vscode.commands.executeCommand('setContext', 'vscodeEasyMotionJumping', false);
         if (commandContext)
         {
             commandContext.cancel();
         }
-
-        activePromise = null;
-        commandContext = null;
     };
 
     // Jump to Word Command
-    context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.jumpToWord', async () => 
+    context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.jumpToWord', () => 
     {
         const editor = vscode.window.activeTextEditor;
         if (editor)
         {
-            commandContext = new ActiveCommandContext;
-            await startJump(editor, commandContext);
+            startJump(editor, SearchMode.TokenStart);
         }
         else
         {
@@ -80,14 +68,12 @@ export function activate(context: vscode.ExtensionContext)
     }));
 
     // Jump to End of Word Command
-    context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.jumpToEndOfWord', async () => 
+    context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.jumpToEndOfWord', () => 
     {
         const editor = vscode.window.activeTextEditor;
         if (editor)
         {
-            commandContext = new ActiveCommandContext;
-            commandContext.searchMode = SearchMode.TokenEnd;
-            await startJump(editor, commandContext);
+            startJump(editor, SearchMode.TokenEnd);
         }
         else
         {
@@ -98,13 +84,19 @@ export function activate(context: vscode.ExtensionContext)
     // Cancel
     context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.cancelJump', exitJump));
 
-    context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.incrementSearchMode', ()=>switchSearchMode(false)));
-    context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.decrementSearchMode', ()=>switchSearchMode(true)));
+    context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.incrementSearchMode', ()=>
+    { 
+        if (commandContext) commandContext.onKey('INCRMODE');
+    }));
+    context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.decrementSearchMode', ()=>
+    { 
+        if (commandContext) commandContext.onKey('DECRMODE'); 
+    }));
 
     // Backspace support (TODO: Is there a better way to detect this?)
     context.subscriptions.push(vscode.commands.registerCommand('vscode-easymotion.backspaceJumpMelody', ()=>
     {
-        if (commandContext && commandContext.keyPromiseResolver)
+        if (commandContext)
         {
             if (commandContext.keyMelody.length === 0)
             {
@@ -113,7 +105,7 @@ export function activate(context: vscode.ExtensionContext)
             }
             else
             {
-                commandContext.keyPromiseResolver(-1);
+                commandContext.onKey(-1);
                 return;
             }
         }
@@ -122,9 +114,9 @@ export function activate(context: vscode.ExtensionContext)
     // Key listener
     context.subscriptions.push(vscode.commands.registerCommand('type', args => 
     {
-        if (commandContext && commandContext.keyPromiseResolver) 
+        if (commandContext) 
         {
-            commandContext.keyPromiseResolver(args.text);
+            commandContext.onKey(args.text);
             return;
         }
         

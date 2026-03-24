@@ -395,202 +395,199 @@ export class Configuration
 
 export class ActiveCommandContext
 {
-    cancel() 
-    {
-        if (this.keyPromiseResolver)
-        {
-            this.keyPromiseResolver(null);
-        }
-    }
+    private editor: vscode.TextEditor;
+    private config: Configuration;
+    private onDone: () => void;
+    private active = false;
 
-    switchMode(decrement: boolean)
-    {
-        if (this.keyPromiseResolver)
-        {
-            if (decrement)
-            {
-                this.keyPromiseResolver('DECRMODE');
-                
-            }
-            else
-            {
-                this.keyPromiseResolver('INCRMODE');
-            }
-        }
-    }
-    
     isEnteringFilter = false;
-    
+
     // NOTE: This has been added back to singleCharacterSet.  When implementing filters, do not forget to remove this from singleCharacterSet.
     // Making this comment ridiculous so I don't miss it later. // filterToggleKey = 'f';
 
     filter = '';
     searchMode = SearchMode.TokenStart;
-    keyPromiseResolver: ((pressed: string | number | null)=>void) | null = null;
     keyMelody = '';
-}
 
+    private positions: Position[] = [];
+    private filteredPositions: Position[] = [];
 
-export default async function processCommand(editor: vscode.TextEditor, config: Configuration, context: ActiveCommandContext)
-{
-    try
+    constructor(editor: vscode.TextEditor, config: Configuration, searchMode: SearchMode, onDone: () => void)
     {
-        if (editor)
+        this.editor = editor;
+        this.config = config;
+        this.searchMode = searchMode;
+        this.onDone = onDone;
+    }
+
+    start(): void
+    {
+        this.active = true;
+        this.positions = findCandidatePositions(this.editor, this, this.config);
+        this.filteredPositions = this.positions;
+        this.render();
+    }
+
+    cancel(): void
+    {
+        if (!this.active) return;
+        this.finish();
+    }
+
+    onKey(key: string | number | null): void
+    {
+        if (!this.active) return;
+
+        if (key === null)
         {
-            let positions = findCandidatePositions(editor, context, config);
-            let filteredPositions = positions;
-        
-            do
+            this.finish();
+            return;
+        }
+
+        let found = false;
+
+        // If backspace...
+        if (key === -1)
+        {
+            // If we're inputting the filter, backspace
+            if (this.isEnteringFilter)
             {
-                // Decorate
-                clearDecorations(config, editor);
-                decoratePositions(config, context, editor, filteredPositions);
-
-                // Get a key
-                const key = await new Promise<string | number | null>((resolve)=>
+                if (this.filter.length === 0)
                 {
-                    context.keyPromiseResolver = resolve;
-                });
-
-                if (key === null)
-                {
-                    filteredPositions = [];
-                    break;
-                }
-
-                let found = false;
-
-                // If backspace...
-                if (key === -1)
-                {
-                    // If we're inputting the filter, backspace
-                    if (context.isEnteringFilter)
-                    {
-                        if (context.filter.length === 0)
-                        {
-                            context.isEnteringFilter = false;
-                        }
-                        else
-                        {
-                            context.filter = context.filter.substring(0, context.filter.length - 1);
-                        }
-                    }
-                    else
-                    {
-                        if (context.keyMelody.length > 0)
-                        {
-                            found = true;
-                            context.keyMelody = context.keyMelody.substring(0, context.keyMelody.length - 1);
-                        }
-                    }
+                    this.isEnteringFilter = false;
                 }
                 else
                 {
-                    if (key === 'INCRMODE')
-                    {
-                        // Switch modes on tab pressed
-                        context.searchMode = (context.searchMode + 1) % SearchMode.Count;
-                        positions = findCandidatePositions(editor, context, config);
-                    }
-                    else if (key === 'DECRMODE')
-                    {
-                        context.searchMode = context.searchMode - 1;
-                        if (context.searchMode < 0)
-                        {
-                            context.searchMode = SearchMode.Count - 1;
-                        }
-                        positions = findCandidatePositions(editor, context, config);
-                    }
-                    else if (typeof key === 'string' && isCharNumber(key.charCodeAt(0)))
-                    {
-                        // Use 1-N for mode switching
-                        const num = key.charCodeAt(0) - 48 - 1;
-                        // console.log(`Number pressed - found ${num}, max == ${SearchMode.Count}`);
-                        if (num >= 0 && num < SearchMode.Count)
-                        {
-                            context.searchMode = num;
-                            if (context.searchMode < 0)
-                            {
-                                context.searchMode = SearchMode.Count - 1;
-                            }
-                            positions = findCandidatePositions(editor, context, config);
-                        }
-                    }
-                    else
-                    {
-                        context.keyMelody += key;
-                    }
-
-                    // if (key === context.filterToggleKey)
-                    // {
-                    //     context.isEnteringFilter = true;
-                    // }
-                    // else
-                    // {
-                    // Add key to melody
-
-                    for(const pos of filteredPositions)
-                    {
-                        if (pos.combo.startsWith(context.keyMelody.toLowerCase()))
-                        {
-                            found = true;
-                        }
-                    }
-                    // }
+                    this.filter = this.filter.substring(0, this.filter.length - 1);
                 }
-
-                if (found)
-                {
-                    if (context.keyMelody.length > 0)
-                    {
-                        filteredPositions = positions.filter((v)=>v.combo.startsWith(context.keyMelody.toLowerCase()));
-                    }
-                    else
-                    {
-                        filteredPositions = positions;
-                    }
-                }
-                else 
-                {
-                    context.keyMelody = context.keyMelody.substring(0, context.keyMelody.length - 1);
-                }
-            } while(filteredPositions.length > 1);
-        
-            if (filteredPositions.length === 1)
+            }
+            else
             {
-                const found = filteredPositions[0];
-
-                let selection;
-                if (isCharUpperAlpha(context.keyMelody.charCodeAt(context.keyMelody.length - 1)))
+                if (this.keyMelody.length > 0)
                 {
-                // TODO: Do we want fancier logic here?
-                    const startLine = editor.selection.start.line;
-                    const startChar = editor.selection.start.character;
-                
-                    const endLine = found.line;
-                    const endChar = found.offset;
-
-                    selection = new vscode.Selection(startLine, startChar, endLine, endChar);
+                    found = true;
+                    this.keyMelody = this.keyMelody.substring(0, this.keyMelody.length - 1);
                 }
-                else
+            }
+        }
+        else
+        {
+            if (key === 'INCRMODE')
+            {
+                // Switch modes on tab pressed
+                this.searchMode = (this.searchMode + 1) % SearchMode.Count;
+                this.positions = findCandidatePositions(this.editor, this, this.config);
+            }
+            else if (key === 'DECRMODE')
+            {
+                this.searchMode = this.searchMode - 1;
+                if (this.searchMode < 0)
                 {
-                    selection = new vscode.Selection(found.line, found.offset, found.line, found.offset);
+                    this.searchMode = SearchMode.Count - 1;
                 }
+                this.positions = findCandidatePositions(this.editor, this, this.config);
+            }
+            else if (typeof key === 'string' && isCharNumber(key.charCodeAt(0)))
+            {
+                // Use 1-N for mode switching
+                const num = key.charCodeAt(0) - 48 - 1;
+                // console.log(`Number pressed - found ${num}, max == ${SearchMode.Count}`);
+                if (num >= 0 && num < SearchMode.Count)
+                {
+                    this.searchMode = num;
+                    if (this.searchMode < 0)
+                    {
+                        this.searchMode = SearchMode.Count - 1;
+                    }
+                    this.positions = findCandidatePositions(this.editor, this, this.config);
+                }
+            }
+            else
+            {
+                this.keyMelody += key;
+            }
 
-                editor.selection = selection;
+            // if (key === context.filterToggleKey)
+            // {
+            //     context.isEnteringFilter = true;
+            // }
+            // else
+            // {
+            // Add key to melody
+
+            for(const pos of this.filteredPositions)
+            {
+                if (pos.combo.startsWith(this.keyMelody.toLowerCase()))
+                {
+                    found = true;
+                }
+            }
+            // }
+        }
+
+        if (found)
+        {
+            if (this.keyMelody.length > 0)
+            {
+                this.filteredPositions = this.positions.filter((v)=>v.combo.startsWith(this.keyMelody.toLowerCase()));
+            }
+            else
+            {
+                this.filteredPositions = this.positions;
             }
         }
         else 
         {
-        // TODO: Warn that a text editor needs to be active
+            this.keyMelody = this.keyMelody.substring(0, this.keyMelody.length - 1);
+        }
+
+        if (this.filteredPositions.length <= 1)
+        {
+            if (this.filteredPositions.length === 1)
+            {
+                this.jumpTo(this.filteredPositions[0]);
+            }
+            this.finish();
+        }
+        else
+        {
+            this.render();
         }
     }
-    catch(err)
+
+    private jumpTo(pos: Position): void
     {
-        console.error(err);
+        let selection;
+        if (isCharUpperAlpha(this.keyMelody.charCodeAt(this.keyMelody.length - 1)))
+        {
+            // TODO: Do we want fancier logic here?
+            const startLine = this.editor.selection.start.line;
+            const startChar = this.editor.selection.start.character;
+
+            const endLine = pos.line;
+            const endChar = pos.offset;
+
+            selection = new vscode.Selection(startLine, startChar, endLine, endChar);
+        }
+        else
+        {
+            selection = new vscode.Selection(pos.line, pos.offset, pos.line, pos.offset);
+        }
+
+        this.editor.selection = selection;
     }
-    finally
+
+    private render(): void
     {
-        clearDecorations(config, editor);
+        clearDecorations(this.config, this.editor);
+        decoratePositions(this.config, this, this.editor, this.filteredPositions);
+    }
+
+    private finish(): void
+    {
+        if (!this.active) return;
+        this.active = false;
+        clearDecorations(this.config, this.editor);
+        this.onDone();
     }
 }
